@@ -3,6 +3,10 @@ import * as io from '@actions/io';
 import * as exec from '@actions/exec';
 import { DefaultArtifactClient } from '@actions/artifact';
 import * as glob from '@actions/glob';
+import {createHash} from 'node:crypto';
+import {createReadStream} from 'node:fs';
+import {writeFile} from 'node:fs/promises';
+import {basename} from 'node:path';
 
 const BUILD_TIMEOUT_EXIT_CODE = 124;
 
@@ -37,7 +41,7 @@ async function run() {
         args.push('--arm')
     await exec.exec('python', ['-m', 'pip', 'install', 'httplib2==0.22.0', 'clang==21.1.7'], {
         cwd: 'C:\\ungoogled-chromium-windows',
-        ignoreReturnCode: true
+        ignoreReturnCode: false
     });
     const retCode = await exec.exec('python', args, {
         cwd: 'C:\\ungoogled-chromium-windows',
@@ -48,6 +52,17 @@ async function run() {
         const globber = await glob.create('C:\\ungoogled-chromium-windows\\build\\ungoogled-chromium*',
             {matchDirectories: false});
         let packageList = await globber.glob();
+        const bundles = packageList.filter(p=>p.endsWith('_windows_x64.zip'));
+        if (!x86 && !arm) {
+            if (bundles.length !== 1) throw Error('Expected one x64 bundle');
+            const zip = bundles[0];
+            const hash = createHash('sha256');
+            for await (const chunk of createReadStream(zip)) hash.update(chunk);
+            const digest = hash.digest('hex');
+            await writeFile(zip+'.sha256', `${digest}  ${basename(zip)}\n`);
+            packageList.push(zip+'.sha256');
+            await core.summary.addRaw(`SHA-256: ${digest} (${basename(zip)})`).write();
+        }
         const finalArtifactName = x86 ? 'chromium-x86' : (arm ? 'chromium-arm' : 'chromium');
         for (let i = 0; i < 5; ++i) {
             try {
@@ -60,6 +75,7 @@ async function run() {
                     'C:\\ungoogled-chromium-windows\\build', {retentionDays: 4, compressionLevel: 0});
                 break;
             } catch (e) {
+                if (i === 4) throw e;
                 console.error(`Upload artifact failed: ${e}`);
                 // Wait 10 seconds between the attempts
                 await new Promise(r => setTimeout(r, 10000));
@@ -68,7 +84,7 @@ async function run() {
     } else if (retCode === BUILD_TIMEOUT_EXIT_CODE) {
         await new Promise(r => setTimeout(r, 5000));
         await exec.exec('7z', ['a', '-tzip', 'C:\\ungoogled-chromium-windows\\artifacts.zip',
-            'C:\\ungoogled-chromium-windows\\build\\src', '-mx=3', '-mtc=on'], {ignoreReturnCode: true});
+            'C:\\ungoogled-chromium-windows\\build\\src', '-mx=3', '-mtc=on']);
         for (let i = 0; i < 5; ++i) {
             try {
                 await artifact.deleteArtifact(artifactName);
@@ -80,6 +96,7 @@ async function run() {
                     'C:\\ungoogled-chromium-windows', {retentionDays: 4, compressionLevel: 0});
                 break;
             } catch (e) {
+                if (i === 4) throw e;
                 console.error(`Upload artifact failed: ${e}`);
                 // Wait 10 seconds between the attempts
                 await new Promise(r => setTimeout(r, 10000));

@@ -1,5 +1,9 @@
 {
   "type": "module",
+  "overrides": {
+    "glob": "15.0.9",
+    "minimatch": "11.0.19"
+  },
   "dependencies": {
     "@actions/artifact": "^6.2.1",
     "@actions/core": "^3.0.0",

@@ -19,7 +19,7 @@ runs:
 
     - name: Setup Stage
       shell: pwsh
-      run: npm install
+      run: npm ci --ignore-scripts --no-fund --no-audit
       working-directory: ./.github/actions/stage
     - name: Install Windows SDK 10.0.28000.0
       shell: pwsh
