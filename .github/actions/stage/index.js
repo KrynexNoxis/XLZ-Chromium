@@ -7,6 +7,7 @@ import {createHash} from 'node:crypto';
 import {createReadStream} from 'node:fs';
 import {writeFile} from 'node:fs/promises';
 import {basename} from 'node:path';
+import {checkCheckpoint} from './checkpoint.js';
 
 const BUILD_TIMEOUT_EXIT_CODE = 124;
 
@@ -83,8 +84,18 @@ async function run() {
         }
     } else if (retCode === BUILD_TIMEOUT_EXIT_CODE) {
         await new Promise(r => setTimeout(r, 5000));
-        await exec.exec('7z', ['a', '-tzip', 'C:\\ungoogled-chromium-windows\\artifacts.zip',
-            'C:\\ungoogled-chromium-windows\\build\\src', '-mx=3', '-mtc=on']);
+        const archive = 'C:\\ungoogled-chromium-windows\\artifacts.zip';
+        const result = await exec.getExecOutput('7z', ['a', '-tzip', archive,
+            'C:\\ungoogled-chromium-windows\\build\\src', '-mx=3', '-mtc=on', '-bsp0', '-bse1'],
+            {ignoreReturnCode: true});
+        checkCheckpoint(result);
+        // Check the central directory and require the files needed to resume.
+        for (const member of ['src\\BUILD.gn', 'src\\out\\Default\\build.ninja']) {
+            const listing = await exec.getExecOutput('7z', ['l', '-slt', archive, member]);
+            if (!listing.stdout.split(/\r?\n/).includes(`Path = ${member}`)) {
+                throw Error(`Missing checkpoint file: ${member}`);
+            }
+        }
         for (let i = 0; i < 5; ++i) {
             try {
                 await artifact.deleteArtifact(artifactName);
