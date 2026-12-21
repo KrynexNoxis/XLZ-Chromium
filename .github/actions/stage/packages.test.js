@@ -1,0 +1,32 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp, mkdir, writeFile, readFile, rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join, basename} from 'node:path';
+import {collectPackages} from './packages.js';
+
+test('only upload the expected native package, installer and checksum', async t => {
+    const root = await mkdtemp(join(tmpdir(), 'xlz-package-'));
+    t.after(() => rm(root,{recursive:true,force:true}));
+    await mkdir(join(root,'ungoogled-chromium'));
+    await mkdir(join(root,'build'));
+    await writeFile(join(root,'ungoogled-chromium/chromium_version.txt'),'159.0.8154.112\r\n');
+    await writeFile(join(root,'ungoogled-chromium/revision.txt'),'1\n');
+    await writeFile(join(root,'revision.txt'),'1\n');
+    const prefix = join(root,'build','ungoogled-chromium_159.0.8154.112-1.1');
+    const zip = prefix + '_windows_x64.zip';
+    const exe = prefix + '_installer_x64.exe';
+    await writeFile(prefix + '_other_windows_x64.zip','unrelated');
+    await writeFile(zip,'abc');
+    await assert.rejects(collectPackages(root,'x64'), {code:'ENOENT'});
+    await writeFile(exe,'');
+    await assert.rejects(collectPackages(root,'x64'), /Invalid output/);
+    await writeFile(exe,'installer');
+    const {packageList,digest} = await collectPackages(root,'x64');
+    assert.deepEqual(packageList,[zip,exe,zip+'.sha256']);
+    assert.equal(digest,'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+    assert.equal(await readFile(zip+'.sha256','utf8'),`${digest}  ${basename(zip)}\n`);
+    await assert.rejects(collectPackages(root,'x64'), {code:'EEXIST'});
+    await writeFile(join(root,'revision.txt'),'../../wrong');
+    await assert.rejects(collectPackages(root,'x64'), /metadata/);
+});

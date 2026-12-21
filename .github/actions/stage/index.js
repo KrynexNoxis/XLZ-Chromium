@@ -2,10 +2,7 @@ import * as core from '@actions/core';
 import * as io from '@actions/io';
 import * as exec from '@actions/exec';
 import { DefaultArtifactClient } from '@actions/artifact';
-import * as glob from '@actions/glob';
-import {createHash} from 'node:crypto';
-import {createReadStream} from 'node:fs';
-import {writeFile} from 'node:fs/promises';
+import {collectPackages} from './packages.js';
 import {basename} from 'node:path';
 import {checkCheckpoint} from './checkpoint.js';
 
@@ -49,21 +46,8 @@ async function run() {
         ignoreReturnCode: true
     });
     if (retCode === 0) {
-        core.setOutput('finished', true);
-        const globber = await glob.create('C:\\ungoogled-chromium-windows\\build\\ungoogled-chromium*',
-            {matchDirectories: false});
-        let packageList = await globber.glob();
-        const bundles = packageList.filter(p=>p.endsWith('_windows_x64.zip'));
-        if (!x86 && !arm) {
-            if (bundles.length !== 1) throw Error('Expected one x64 bundle');
-            const zip = bundles[0];
-            const hash = createHash('sha256');
-            for await (const chunk of createReadStream(zip)) hash.update(chunk);
-            const digest = hash.digest('hex');
-            await writeFile(zip+'.sha256', `${digest}  ${basename(zip)}\n`);
-            packageList.push(zip+'.sha256');
-            await core.summary.addRaw(`SHA-256: ${digest} (${basename(zip)})`).write();
-        }
+        const {packageList, digest} = await collectPackages(
+            'C:\\ungoogled-chromium-windows', x86 ? 'x86' : arm ? 'arm64' : 'x64');
         const finalArtifactName = x86 ? 'chromium-x86' : (arm ? 'chromium-arm' : 'chromium');
         for (let i = 0; i < 5; ++i) {
             try {
@@ -82,6 +66,8 @@ async function run() {
                 await new Promise(r => setTimeout(r, 10000));
             }
         }
+        await core.summary.addRaw(`SHA-256: ${digest} (${basename(packageList[0])})`).write();
+        core.setOutput('finished', true);
     } else if (retCode === BUILD_TIMEOUT_EXIT_CODE) {
         await new Promise(r => setTimeout(r, 5000));
         const archive = 'C:\\ungoogled-chromium-windows\\artifacts.zip';
